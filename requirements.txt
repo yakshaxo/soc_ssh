@@ -1,0 +1,6 @@
+pandas>=2.0.0
+matplotlib>=3.8.0
+scikit-learn>=1.4.0
+geoip2>=4.8.0
+pytest>=8.0.0
+bandit>=1.7.0

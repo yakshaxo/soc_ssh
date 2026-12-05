@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable
+
+
+@dataclass(frozen=True)
+class GeoEnrichment:
+    ip: str
+    country: str = "N/A"
+    city: str = "N/A"
+    asn: str = "N/A"
+    org: str = "N/A"
+
+
+class GeoLiteEnricher:
+    def __init__(
+        self,
+        city_db_path: Path | None = None,
+        asn_db_path: Path | None = None,
+    ) -> None:
+        self.city_db_path = Path(city_db_path) if city_db_path else None
+        self.asn_db_path = Path(asn_db_path) if asn_db_path else None
+        self._cache: dict[str, GeoEnrichment] = {}
+        self._city_reader = None
+        self._asn_reader = None
+        self._enabled = False
+
+        try:
+            import geoip2.database  # type: ignore[import-not-found]
+        except ImportError:
+            return
+
+        if self.city_db_path and self.city_db_path.is_file():
+            self._city_reader = geoip2.database.Reader(str(self.city_db_path))
+            self._enabled = True
+        if self.asn_db_path and self.asn_db_path.is_file():
+            self._asn_reader = geoip2.database.Reader(str(self.asn_db_path))
+            self._enabled = True
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
+    def lookup(self, ip: str) -> GeoEnrichment:
+        if ip in self._cache:
+            return self._cache[ip]
+
+        country = "N/A"
+        city = "N/A"
+        asn = "N/A"
+        org = "N/A"
+
+        if self._city_reader is not None:
+            try:
+                resp = self._city_reader.city(ip)
+                country = resp.country.iso_code or resp.country.name or "N/A"
+                city = resp.city.name or "N/A"
+            except Exception:
+                pass
+
+        if self._asn_reader is not None:
+            try:
+                resp_asn = self._asn_reader.asn(ip)
+                asn = f"AS{resp_asn.autonomous_system_number}" if resp_asn.autonomous_system_number else "N/A"
+                org = resp_asn.autonomous_system_organization or "N/A"
+            except Exception:
+                pass
+
+        info = GeoEnrichment(ip=ip, country=country, city=city, asn=asn, org=org)
+        self._cache[ip] = info
+        return info
+
+    def enrich_ips(self, ips: Iterable[str]) -> dict[str, GeoEnrichment]:
+        return {ip: self.lookup(ip) for ip in dict.fromkeys(ips)}
+
+    def close(self) -> None:
+        if self._city_reader is not None:
+            self._city_reader.close()
+            self._city_reader = None
+        if self._asn_reader is not None:
+            self._asn_reader.close()
+            self._asn_reader = None
